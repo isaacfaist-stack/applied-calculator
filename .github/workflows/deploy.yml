@@ -31,6 +31,11 @@ jobs:
           BASE_PATH: /${{ github.event.repository.name }}/
           # Optional: bake a referrer-restricted Google Maps key into the app.
           VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+      - name: Add AMF Overview at /amf/
+        run: |
+          mkdir -p dist/amf
+          cp -r amf-overview/. dist/amf/
+          rm -f dist/amf/README.md dist/amf/supabase-setup.sql
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
         with:

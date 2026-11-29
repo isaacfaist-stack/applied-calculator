@@ -1,41 +1,53 @@
 # AMF Overview
 
-Back-office app for AMF: wheel batch tracking, customers and lifetime value,
-wheel-stand parts inventory, and employee hours and pay.
+Back-office web app for AMF: wheel batch tracking, customers and lifetime
+value, wheel-stand parts inventory, and employee hours and pay.
 
-The live app runs as a Claude artifact, which stores its data:
-https://claude.ai/artifact/KoHkPqhQ77MfaCQsi9vvMq
+- **Hosting:** GitHub Pages, at `/amf/` on this repository's Pages site
+  (for example `https://<your-github-user>.github.io/applied-calculator/amf/`).
+  The deploy workflow copies this folder there whenever `main` is deployed.
+- **Data and logins:** Supabase (free tier is plenty).
 
-`index.html` is the full source. Opened outside Claude it shows the password
-screen and then a notice that the data isn't available there, because the
-database is provided by Claude.
+## One-time setup (about 10 minutes)
 
-## Pages
+1. Create a free account at supabase.com and a new project. Pick any
+   name and a database password, and save that password somewhere safe.
+2. In the project, open **SQL Editor**, paste all of `supabase-setup.sql`,
+   and click **Run**.
+3. Open **Project Settings > API**. Copy the **Project URL** and the
+   **anon public** key into `config.js`. Never use the `service_role` key.
+4. Open **Authentication > URL Configuration**. Set **Site URL** to the
+   app's address (the `/amf/` link above), and add it under
+   **Redirect URLs** too. This makes confirmation and password-reset
+   emails link back to the app.
+5. Deploy (merge to `main`), open the app, and **create your account
+   first**. The first account to sign up becomes the owner (admin).
 
-- **Overview**: wheels and job value in house, what's due, what's owed to
-  employees, stands buildable, and a due board of every batch in house.
-- **Batches**: check in wheels (count, dates in and due, work, value, paid),
-  move them through Received, In progress, Ready and Picked up.
-- **Customers**: lifetime value, batches, wheels and full job history.
-- **Inventory**: parts on hand, stand models with their parts list, how many
-  can be built and which part limits it; recording a build deducts parts.
-- **Employees**: rate history, hours, lifetime earnings, payments and balance
-  owed; access requests from employees.
+## Employees
 
-## Who sees what
+1. An employee opens the app and taps **Create an account** with their
+   name, email and a password.
+2. Their request appears on your **Employees** page. Match them to an
+   existing employee or add them as new, then approve.
+3. From then on they only see **My hours**: their hours, a form to log
+   more, and their hourly rate greyed out. They can delete their own
+   entries from the last 7 days.
 
-- **Owner / Editors** (share level Editor): everything.
-- **Employees** (share level Contributor): only their own "My hours" page.
-  They request access from the app, the owner approves and matches them to
-  an employee record. They see their rate greyed out and can't change it;
-  pay is always calculated from the owner's rate history.
-- These limits are enforced by the database's access rules, not just hidden
-  in the page.
+The database itself enforces this (row-level security in
+`supabase-setup.sql`), so employees can't reach customer, inventory or pay
+data even by calling the database directly.
 
-## Password
+## Files
 
-The app asks for a password before showing anything. Only a SHA-256 hash is
-in the source. This is a screen lock on top of Claude's sharing controls,
-not real security on its own: anyone with the source can test guesses
-against the hash, so the database rules and the Share menu are what actually
-protect the data.
+- `index.html`: the app.
+- `config.js`: Supabase URL and anon key (public by design).
+- `supabase-setup.sql`: tables, access rules and sign-up handling.
+- `vendor/`: a pinned copy of supabase-js 2.45.4 (MIT licence), so the app
+  doesn't depend on a CDN.
+- `manifest.webmanifest`, `icon.svg`: lets phones add it to the home
+  screen like an app.
+
+## Backups
+
+The Employees page has **Download a backup of all data** (JSON). Supabase's
+free tier doesn't include automatic backups, so download one now and then.

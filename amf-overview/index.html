@@ -1,5 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>AMF Overview</title>
-<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="theme-color" content="#151a21">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AMF">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -122,33 +134,45 @@ h3+.line{border-top:0}
  .stack tr:last-child{border-bottom:0}
  nav a{padding:10px 9px}
 }
+.gate .msg{margin:0}
+.gate .alt{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+header{padding-top:env(safe-area-inset-top,0px)}
 </style>
+</head>
+<body>
 
 <div id="gate" class="gate" hidden>
-  <form id="gateForm">
-    <div><p class="brand">AMF Overview</p><p class="note" style="margin:4px 0 0">Enter the password to continue.</p></div>
-    <label>Password<input id="pw" type="password" autocomplete="current-password"></label>
-    <p class="note neg" id="pwErr" hidden style="margin:0">That password is not correct.</p>
-    <button class="pri" type="submit">Unlock</button>
+  <form id="authForm" novalidate>
+    <div><p class="brand">AMF Overview</p><p class="note" id="authSub" style="margin:4px 0 0">Sign in to continue.</p></div>
+    <label id="nameRow" hidden>Your name<input id="authName" autocomplete="name"></label>
+    <label id="emailRow">Email<input id="authEmail" type="email" autocomplete="email" inputmode="email"></label>
+    <label id="passRow">Password<input id="authPass" type="password" autocomplete="current-password"></label>
+    <p class="note msg" id="authMsg" hidden></p>
+    <button class="pri" type="submit" id="authBtn">Sign in</button>
+    <div class="alt"><button type="button" class="link" data-mode="signup" id="toSignup">Create an account</button><button type="button" class="link" data-mode="reset" id="toReset">Forgot password</button><button type="button" class="link" data-mode="signin" id="toSignin" hidden>Back to sign in</button></div>
   </form>
+</div>
+<div id="setup" class="gate" hidden>
+  <div class="panel" style="max-width:460px"><p class="brand">AMF Overview</p><p class="note">This copy isn't connected to its database yet. Add the Supabase project URL and anon key to <b style="color:var(--ink)">config.js</b>, as described in the README.</p></div>
 </div>
 
 <div id="app" hidden>
 <header><div class="wrap">
-  <div class="top"><p class="brand" id="brand">AMF Overview</p><div class="right"><span class="sync" id="sync">Connecting…</span><button class="sm link" data-a="lock">Lock</button></div></div>
+  <div class="top"><p class="brand" id="brand">AMF Overview</p><div class="right"><span class="sync" id="sync">Connecting…</span><button class="sm link" data-a="signout">Sign out</button></div></div>
   <nav id="nav"><a href="#overview">Overview</a><a href="#batches">Batches</a><a href="#customers">Customers</a><a href="#inventory">Inventory</a><a href="#employees">Employees</a></nav>
 </div></header>
 <main class="wrap" id="main"></main>
 </div>
 <div id="scrim" hidden><div id="sheet" role="dialog" aria-modal="true"></div></div>
 
+<script src="vendor/supabase.js"></script>
+<script src="config.js"></script>
 <script>
 {
-const PASS_HASH='9fd26cbc58186a562cf54afef6d5cdd40f76699dd1dd5a9664defa89e28607eb';
-const COLS=['customers','batches','parts','models','builds','employees','time','payments','requests'];
-const S={ehours:{}};COLS.forEach(c=>S[c]=[]);
-let db=null,user=null,dl=null,role=null,uid=null,me={staff:null,req:null,hours:[]};
-let ready=false,loaded=new Set(),hourSubs={},filt='house',openEmp=null,openCust=null,armed=null,onSubmit=null;
+const COLS=['customers','batches','parts','models','builds','employees','time','payments'];
+const S={ehours:{},requests:[]};COLS.forEach(c=>S[c]=[]);
+let sb=null,session=null,role=null,uid=null,me={staff:null,req:null,hours:[]},dl=true;
+let ready=false,chan=null,refreshT=null,filt='house',openEmp=null,openCust=null,armed=null,onSubmit=null,authMode='signin';
 const WORK=['Full polish','Lip polish','Brushed finish','Strip & refinish','Clear coat','Ceramic coat','Curb rash repair','Straighten'];
 const STAT={received:'Received',progress:'In progress',ready:'Ready for pickup',picked:'Picked up'};
 const NEXT={received:'progress',progress:'ready',ready:'picked'};
@@ -168,13 +192,31 @@ const byId=(c,id)=>S[c].find(x=>x.id===id);
 const custName=id=>byId('customers',id)?.name||'Unknown customer';
 const plural=(n,w,p)=>n+' '+(n==1?w:(p||w+'s'));
 
-/* ---------- password gate ---------- */
-const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
-async function sha(t){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
-function showGate(){$('#app').hidden=true;$('#gate').hidden=false;$('#pw').value='';setTimeout(()=>$('#pw').focus(),30)}
-function unlock(){$('#gate').hidden=true;$('#app').hidden=false;render()}
-$('#gateForm').addEventListener('submit',async e=>{e.preventDefault();e.stopPropagation();let h='';try{h=await sha($('#pw').value)}catch(x){}
-  if(h===PASS_HASH){store.set('amf-unlock',h);$('#pwErr').hidden=true;unlock()}else{$('#pwErr').hidden=false;$('#pw').select()}});
+/* ---------- sign in ---------- */
+const AUTH={signin:['Sign in to continue.','Sign in'],signup:['Create an account. The owner approves new accounts before they can log hours.','Create account'],reset:['Enter your email and we\'ll send a link to reset your password.','Send reset link'],newpass:['Choose a new password.','Save password']};
+function authMsg(t,bad){const m=$('#authMsg');m.textContent=t||'';m.hidden=!t;m.classList.toggle('neg',!!bad)}
+function setMode(m){authMode=m;$('#authSub').textContent=AUTH[m][0];$('#authBtn').textContent=AUTH[m][1];
+  $('#nameRow').hidden=m!=='signup';$('#emailRow').hidden=m==='newpass';$('#passRow').hidden=m==='reset';
+  $('#authPass').autocomplete=m==='signin'?'current-password':'new-password';
+  $('#toSignup').hidden=m!=='signin';$('#toReset').hidden=m!=='signin';$('#toSignin').hidden=m==='signin'||m==='newpass';authMsg('')}
+function showGate(m){$('#app').hidden=true;$('#authPass').value='';$('#gate').hidden=false;setMode(m||'signin');setTimeout(()=>(m==='newpass'?$('#authPass'):$('#authEmail')).focus(),30)}
+function showApp(){$('#gate').hidden=true;$('#app').hidden=false;render()}
+document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.mode)));
+$('#authForm').addEventListener('submit',async e=>{e.preventDefault();e.stopPropagation();
+  const email=$('#authEmail').value.trim(),password=$('#authPass').value,name=$('#authName').value.trim(),btn=$('#authBtn');
+  if(authMode!=='newpass'&&!email){authMsg('Enter your email.',1);return}
+  if(authMode!=='reset'&&password.length<(authMode==='signin'?1:8)){authMsg(authMode==='signin'?'Enter your password.':'Use at least 8 characters.',1);return}
+  if(authMode==='signup'&&!name){authMsg('Enter your name.',1);return}
+  btn.disabled=true;let r;
+  try{
+    if(authMode==='signin')r=await sb.auth.signInWithPassword({email,password});
+    else if(authMode==='signup'){r=await sb.auth.signUp({email,password,options:{data:{name},emailRedirectTo:location.origin+location.pathname}});
+      if(!r.error&&!r.data.session){setMode('signin');authMsg('Account created. Check your email to confirm it, then sign in.')}}
+    else if(authMode==='reset'){r=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});if(!r.error){setMode('signin');authMsg('If that email has an account, a reset link is on its way.')}}
+    else if(authMode==='newpass'){r=await sb.auth.updateUser({password});if(!r.error){history.replaceState(null,'',location.pathname);start(r.data.user)}}
+    if(r?.error)authMsg(r.error.message,1);
+  }catch(x){authMsg('Could not reach the server. Check your connection.',1)}
+  btn.disabled=false});
 
 /* ---------- derived ---------- */
 const inHouse=()=>S.batches.filter(b=>b.status!=='picked');
@@ -182,7 +224,7 @@ function custStats(id){const bs=S.batches.filter(b=>b.customerId===id);
   return{bs,ltv:bs.reduce((a,b)=>a+num(b.value),0),wheels:bs.reduce((a,b)=>a+num(b.wheels),0),house:bs.filter(b=>b.status!=='picked').reduce((a,b)=>a+num(b.value),0),last:bs.map(b=>b.received).sort().pop()}}
 function rateOn(e,date){const r=(e.rates&&e.rates.length?e.rates:[{from:'',rate:e.rate}]).filter(x=>!x.from||x.from<=(date||today())).sort((a,b)=>String(a.from).localeCompare(String(b.from)));return num((r.pop()||{rate:e.rate}).rate)}
 function entriesFor(e){const own=S.time.filter(x=>x.employeeId===e.id).map(x=>({...x,src:'time',rate:x.rate!=null&&x.rate!==''?num(x.rate):rateOn(e,x.date)}));
-  const app=(e.uid?S.ehours[e.uid]||[]:[]).map(x=>({...x,src:'hours/'+e.uid+'/e',rate:rateOn(e,x.date),byEmp:true}));return own.concat(app)}
+  const app=(e.uid?S.ehours[e.uid]||[]:[]).map(x=>({...x,src:'hours',rate:rateOn(e,x.date),byEmp:true}));return own.concat(app)}
 function empStats(e){const t=entriesFor(e),p=S.payments.filter(x=>x.employeeId===e.id),wk=weekStart();
   const earned=t.reduce((a,x)=>a+num(x.hours)*x.rate,0),paid=p.reduce((a,x)=>a+num(x.amount),0);
   return{t,p,earned,paid,owed:earned-paid,hours:t.reduce((a,x)=>a+num(x.hours),0),week:t.filter(x=>x.date>=wk).reduce((a,x)=>a+num(x.hours),0)}}
@@ -192,45 +234,67 @@ function buildable(m){const items=(m.items||[]).filter(i=>num(i.qty)>0);if(!item
 function dueState(b){if(b.status==='picked')return['picked','Out '+fmtD(b.pickedUp)];if(b.status==='ready')return['ready','Ready'];if(!b.due)return['received','No due date'];const d=days(today(),b.due);
   if(d<0)return['late',plural(-d,'day')+' overdue'];if(d==0)return['late','Due today'];if(d<=3)return['soon','Due in '+plural(d,'day')];return['received','Due '+fmtD(b.due)]}
 
-/* ---------- db ---------- */
+/* ---------- data (Supabase) ---------- */
 function setSync(t,err){const s=$('#sync');s.textContent=t;s.classList.toggle('err',!!err)}
-async function put(path,id,data){if(!db){setSync('Not connected. Changes cannot be saved.',1);return}
-  const ref=id?db.collection(path).doc(id):db.collection(path).doc();data={...data,updated:Date.now()};
-  try{await ref.set(data);return ref.id}catch(e){setSync(e.code==='quota_exceeded'?'Storage is full. Delete some old records.':'Could not save ('+(e.code||'error')+'). Try again.',1)}}
-const save=(col,obj)=>{const{id,...data}=obj;return put(col,id,data)};
-async function del(path,id){if(!db)return;try{await db.collection(path).doc(id).delete()}catch(e){setSync('Could not delete.',1)}}
-const live=()=>{setSync('Saved · synced');render()};
-function watchHours(){S.employees.forEach(e=>{if(e.uid&&!hourSubs[e.uid]){const u=e.uid;
-  hourSubs[u]=db.collection('hours/'+u+'/e').onSnapshot(s=>{S.ehours[u]=s.docs.map(d=>({id:d.id,...d.data()}));render()},()=>{})}})}
-async function boot(){
-  try{db=await window.claude?.use?.('db')}catch(e){db=null}
-  if(!db){role='none';setSync('Open AMF Overview in Claude while signed in to load your data.',1);render();return}
-  try{user=await window.claude.use('user')}catch(e){user=null}
-  let admin=true;if(user){try{admin=!!(await user.canEdit())}catch(e){}}
-  try{uid=user?await user.id():null}catch(e){uid=null}
-  role=admin?'admin':'staff';document.body.dataset.role=role;
-  const timer=setTimeout(()=>{if(!ready)setSync('Still reaching your data…')},10000);
-  if(role==='admin'){
-    COLS.forEach(c=>db.collection(c).onSnapshot(snap=>{S[c]=snap.docs.map(d=>({id:d.id,...d.data()}));if(!snap.metadata.fromCache)loaded.add(c);
-      if(loaded.size===COLS.length&&!ready){ready=true;clearTimeout(timer)}if(c==='employees')watchHours();if(ready)live();else render()},
-      e=>{clearTimeout(timer);setSync('Lost connection to data. Reload later.',1)}));
-    try{dl=await window.claude.use('downloads')}catch(e){}
-  }else{
-    $('#nav').hidden=true;
-    if(!uid){ready=true;setSync('Sign in to Claude to use AMF Overview.',1);render();return}
-    db.collection('staff').doc(uid).onSnapshot(s=>{me.staff=s.exists?s.data():null;ready=true;clearTimeout(timer);live()},()=>{});
-    db.collection('requests').doc(uid).onSnapshot(s=>{me.req=s.exists?s.data():null;render()},()=>{});
-    db.collection('hours/'+uid+'/e').onSnapshot(s=>{me.hours=s.docs.map(d=>({id:d.id,...d.data()}));render()},()=>{});
-  }
-  render();
+function fail(e,what){console.error(e);setSync((what||'Could not save')+'. '+(e?.message?.includes('fetch')?'Check your connection and try again.':'Try again.'),1)}
+const newId=()=>(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2));
+async function all(q){const out=[];for(let from=0;;from+=1000){const{data,error}=await q().range(from,from+999);if(error)throw error;out.push(...data);if(data.length<1000)return out}}
+const hourRow=h=>({id:h.id,date:h.date,hours:num(h.hours),note:h.note||'',updated:Date.parse(h.created_at)||0});
+async function load(){
+  try{
+    if(role==='admin'){
+      const[recs,hrs,reqs]=await Promise.all([all(()=>sb.from('records').select('col,id,data').order('col').order('id')),all(()=>sb.from('hours').select('*').order('id')),all(()=>sb.from('requests').select('*').order('created_at'))]);
+      COLS.forEach(c=>S[c]=[]);recs.forEach(r=>{if(S[r.col])S[r.col].push({...r.data,id:r.id})});
+      S.ehours={};hrs.forEach(h=>(S.ehours[h.user_id]=S.ehours[h.user_id]||[]).push(hourRow(h)));
+      S.requests=reqs.map(r=>({id:r.user_id,name:r.name,email:r.email,date:String(r.created_at).slice(0,10)}));
+    }else{
+      const[st,rq,hrs]=await Promise.all([sb.from('staff').select('*').eq('user_id',uid).maybeSingle(),sb.from('requests').select('*').eq('user_id',uid).maybeSingle(),all(()=>sb.from('hours').select('*').eq('user_id',uid).order('id'))]);
+      if(st.error)throw st.error;me.staff=st.data;me.req=rq.data;me.hours=hrs.map(hourRow);
+    }
+    ready=true;setSync('Saved · synced');render();
+  }catch(e){fail(e,'Could not load data')}}
+const refresh=()=>{clearTimeout(refreshT);refreshT=setTimeout(load,250)};
+async function save(col,obj){const{id,...data}=obj;const nid=id||newId();data.updated=Date.now();
+  const{error}=await sb.from('records').upsert({col,id:nid,data,updated_at:new Date().toISOString()});
+  if(error){fail(error);return}
+  const i=S[col].findIndex(x=>x.id===nid),rec={...data,id:nid};if(i>=0)S[col][i]=rec;else S[col].push(rec);render();refresh();return nid}
+async function del(kind,id){let q;
+  if(kind==='staff')q=sb.from('staff').delete().eq('user_id',id);
+  else if(kind==='requests')q=sb.from('requests').delete().eq('user_id',id);
+  else if(kind==='hours')q=sb.from('hours').delete().eq('id',id);
+  else q=sb.from('records').delete().eq('col',kind).eq('id',id);
+  const{error}=await q;if(error){fail(error,'Could not delete');return}
+  if(S[kind])S[kind]=S[kind].filter(x=>x.id!==id);if(kind==='hours')me.hours=me.hours.filter(x=>x.id!==id);render();refresh()}
+async function start(u){
+  uid=u.id;session={user:u};setSync('Loading…');
+  const{data:adm}=await sb.from('admins').select('user_id').eq('user_id',uid).maybeSingle();
+  role=adm?'admin':'staff';document.body.dataset.role=role;$('#nav').hidden=role!=='admin';
+  if(role!=='admin')$('#brand').innerHTML='AMF Overview<small>My hours</small>';
+  showApp();await load();
+  if(chan)sb.removeChannel(chan);
+  chan=sb.channel('amf-'+uid).on('postgres_changes',{event:'*',schema:'public'},refresh).subscribe();
 }
+function stop(){if(chan){sb.removeChannel(chan);chan=null}role=null;uid=null;ready=false;COLS.forEach(c=>S[c]=[]);S.ehours={};S.requests=[];me={staff:null,req:null,hours:[]};$('#brand').textContent='AMF Overview';openEmp=openCust=null}
+async function boot(){
+  const cfg=window.AMF_CONFIG||{};
+  if(!window.supabase||!cfg.supabaseUrl||!cfg.supabaseAnonKey){$('#setup').hidden=false;return}
+  sb=window.supabase.createClient(cfg.supabaseUrl,cfg.supabaseAnonKey);
+  let recovering=/type=recovery/.test(location.hash);
+  sb.auth.onAuthStateChange((ev,s)=>{
+    if(ev==='PASSWORD_RECOVERY'){recovering=true;showGate('newpass');return}
+    if(ev==='SIGNED_OUT'){stop();showGate()}
+    if(ev==='SIGNED_IN'&&s&&!recovering&&s.user.id!==uid)setTimeout(()=>start(s.user));
+  });
+  const{data}=await sb.auth.getSession();
+  if(recovering)showGate('newpass');else if(data.session)start(data.session.user);else showGate();
+}
+addEventListener('focus',()=>{if(ready)refresh()});
 
 /* ---------- views ---------- */
 const views={overview,batches,customers,inventory,employees};
 function route(){const h=location.hash.slice(1);return views[h]?h:'overview'}
 function render(){if($('#app').hidden)return;
   if(role==='staff'){$('#brand').innerHTML='AMF Overview<small>My hours</small>';$('#main').innerHTML=staffView();return}
-  if(role==='none'){$('#main').innerHTML='<div class="empty"><b>Data not available here</b>AMF Overview keeps its records in Claude. Open it from its claude.ai link while signed in.</div>';return}
   const r=route();document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+r));$('#main').innerHTML=views[r]()}
 
 function overview(){
@@ -334,7 +398,6 @@ function employees(){
 /* ---------- employee (staff) view ---------- */
 function staffView(){
   if(!ready)return'<p class="note">Loading…</p>';
-  if(!uid)return'<div class="empty"><b>Sign in required</b>Sign in to Claude to log your hours.</div>';
   if(!me.staff){
     if(me.req)return`<div class="panel" style="max-width:520px"><h3>Request sent</h3><p class="note">Your request to log hours as <b style="color:var(--ink)">${esc(me.req.name)}</b> is waiting for approval. This page will update when it's approved.</p></div>`;
     return`<div class="panel" style="max-width:520px"><h3>Request access</h3><p class="note" style="margin-top:-4px">Enter your name so the owner can match you to your employee record.</p>
@@ -349,7 +412,7 @@ function staffView(){
    <label>Note (optional)<input id="mhNote" placeholder="What you worked on"></label><div><button class="pri" type="submit">Log hours</button></div></form>
    <p class="note" style="margin:10px 0 0">Your hourly rate is set by the owner and can't be changed here.</p></div>
   <div class="panel" style="margin-top:16px"><h3>My hours</h3>${list.length?`<div class="scroll"><table class="stack"><thead><tr><th>Date</th><th class="n">Hours</th><th>Note</th><th></th></tr></thead><tbody>
-   ${list.map(x=>`<tr><td data-l="Date">${fmtD(x.date)}</td><td class="n" data-l="Hours">${hrs(x.hours)}</td><td data-l="Note">${esc(x.note||'')}</td><td class="a">${x.date>=addDays(today(),-7)?`<button class="sm link warn" data-a="delRow" data-c="hours/${esc(uid)}/e" data-id="${esc(x.id)}">Delete</button>`:''}</td></tr>`).join('')}
+   ${list.map(x=>`<tr><td data-l="Date">${fmtD(x.date)}</td><td class="n" data-l="Hours">${hrs(x.hours)}</td><td data-l="Note">${esc(x.note||'')}</td><td class="a">${x.date>=addDays(today(),-7)?`<button class="sm link warn" data-a="delRow" data-c="hours" data-id="${esc(x.id)}">Delete</button>`:''}</td></tr>`).join('')}
    </tbody></table></div>`:'<p class="note">No hours logged yet.</p>'}</div>`}
 
 /* ---------- forms ---------- */
@@ -401,7 +464,7 @@ function buildForm(id){const m=byId('models',id),b=buildable(m);
     for(const r of b.rows)await save('parts',{...r.p,qty:num(r.p.qty)-n*num(r.i.qty)});
     await save('builds',{modelId:id,modelName:m.name,count:n,date:val('kDate'),note:val('kNote')})})}
 
-async function syncStaff(e){if(e.uid&&e.access!==false)await put('staff',e.uid,{name:e.name,rate:rateOn(e),employeeId:e.id})}
+async function syncStaff(e){if(e.uid&&e.access!==false){const{error}=await sb.from('staff').upsert({user_id:e.uid,name:e.name,rate:rateOn(e),employee_id:e.id,updated_at:new Date().toISOString()});if(error)fail(error);else refresh()}}
 function empForm(id){const e=id?byId('employees',id):{};
   sheet(id?'Edit employee':'Add employee',`<div class="grid2">${inp('eName','Name',e.name)}${inp('ePhone','Phone',e.phone,'tel')}</div>
   <div class="grid2">${inp('eRate','Hourly rate ($)',id?rateOn(e):'','number')}${inp('eFrom','Rate effective from',today(),'date')}</div>
@@ -430,16 +493,16 @@ async function approve(rid){const r=byId('requests',rid),pick=val('rq-'+rid);let
 
 /* ---------- events ---------- */
 document.addEventListener('submit',async ev=>{ev.preventDefault();const f=ev.target;
-  if(f.id==='reqForm'){const n=val('rqName');if(!n){$('#rqName').focus();return}await put('requests',uid,{name:n,date:today()});return}
+  if(f.id==='reqForm'){const n=val('rqName');if(!n){$('#rqName').focus();return}const{error}=await sb.from('requests').insert({user_id:uid,name:n,email:session?.user?.email||null});if(error)fail(error);else load();return}
   if(f.id==='myHours'){const h=num(val('mhHours'));if(h<=0||h>24){$('#mhHours').focus();return}const b=f.querySelector('[type=submit]');b.disabled=true;
-    await put('hours/'+uid+'/e',null,{date:val('mhDate')||today(),hours:h,note:val('mhNote')});b.disabled=false;return}
+    const{error}=await sb.from('hours').insert({user_id:uid,date:val('mhDate')||today(),hours:h,note:val('mhNote')});b.disabled=false;if(error){fail(error);return}f.reset();$('#mhDate').value=today();load();return}
   if(!onSubmit)return;const btn=f.querySelector('[type=submit]');btn.disabled=true;const r=await onSubmit();btn.disabled=false;if(r!==false)closeSheet()});
 $('#scrim').addEventListener('click',e=>{if(e.target.id==='scrim')closeSheet()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#scrim').hidden)closeSheet()});
 document.addEventListener('click',async ev=>{const t=ev.target.closest('[data-a]');if(!t)return;const a=t.dataset.a,id=t.dataset.id;
   if(a!=='del'&&a!=='delRow'&&a!=='decline')armed=null;
   switch(a){
-  case'lock':store.set('amf-unlock',null);showGate();break;
+  case'signout':await sb.auth.signOut();break;
   case'close':closeSheet();break;
   case'newBatch':batchForm(null,id);break;case'editBatch':batchForm(id);break;
   case'advance':{const b=byId('batches',id),n=NEXT[b.status];await save('batches',{...b,status:n,pickedUp:n==='picked'?today():b.pickedUp||''});break}
@@ -453,10 +516,11 @@ document.addEventListener('click',async ev=>{const t=ev.target.closest('[data-a]
   case'approve':t.disabled=true;await approve(id);break;
   case'del':case'delRow':case'decline':{const key=a+(t.dataset.c||'')+'/'+id;if(armed!==key){armed=key;const old=t.textContent;t.textContent='Confirm';setTimeout(()=>{if(armed===key){armed=null;if(t.isConnected)t.textContent=old}},3500);break}
     armed=null;await del(a==='decline'?'requests':t.dataset.c,id);if(a==='del')closeSheet();if(id===openCust)openCust=null;break}
-  case'backup':{try{await dl.save({filename:'amf-backup-'+today()+'.json',data:JSON.stringify(S,null,1)})}catch(e){}break}
+  case'backup':{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:'application/json'}));a.download='amf-backup-'+today()+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);break}
   }});
 addEventListener('hashchange',render);
-if(store.get('amf-unlock')===PASS_HASH)unlock();else showGate();
 boot();
 }
 </script>
+</body>
+</html>
